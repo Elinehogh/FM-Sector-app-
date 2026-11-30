@@ -40,9 +40,9 @@ st.set_page_config(page_title='US Sector Equal-Weight Portfolio', page_icon='ðŸ“
 
 st.markdown("""
 <style>
-    .block-container {padding-top: 2rem; max-width: 1200px;}
-    .eyebrow {font-variant: small-caps; letter-spacing: 0.08em; color: #B08D3C; font-size: 1.05rem;
-              margin-bottom: -0.6rem;}
+    .block-container {padding-top: 4rem; max-width: 1200px;}
+      .eyebrow {font-variant: small-caps; letter-spacing: 0.08em; color: #B08D3C; font-size: 1.05rem;
+              line-height: 1.6; padding-top: 0.3rem; margin-bottom: 0;}
     .subtitle {font-style: italic; color: #555; font-size: 1.1rem; border-bottom: 2px solid #B08D3C;
                padding-bottom: 0.6rem; margin-bottom: 1rem;}
     div[data-testid="stMetric"] {background: #F4F1EA; border-radius: 10px; padding: 0.8rem 1rem;
