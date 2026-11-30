@@ -4,7 +4,7 @@
 
 An interactive version of our group assignment: an equal-weight (1/n) portfolio of the 11 US Select Sector SPDR ETFs for a young pension saver, compared with the S&P 500 Total Return index.
 
-**Live app:** [Streamlit URL]
+**Live app:** https://fmsector.streamlit.app/
 
 ## What the user can change
 - Rebalancing frequency (monthly, quarterly, annual)
