@@ -2,5 +2,5 @@ streamlit>=1.50
 yfinance
 pandas
 numpy
-matplotlib
+plotly
 statsmodels

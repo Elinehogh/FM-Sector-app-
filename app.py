@@ -8,7 +8,7 @@ default settings reproduce the numbers in the prospectus.
 """
 import numpy as np
 import pandas as pd
-import matplotlib.pyplot as plt
+import plotly.graph_objects as go
 import statsmodels.api as sm
 import streamlit as st
 import yfinance as yf
@@ -25,8 +25,31 @@ SECTOR_NAMES = {'XLB': 'Materials', 'XLE': 'Energy', 'XLF': 'Financials', 'XLI':
 BENCHMARK, RF_TICKER, BOND = '^SP500TR', '^IRX', 'AGG'
 PERIODS = 12
 N_SIM = 10_000
+GITHUB_URL = 'https://github.com/Elinehogh/FM-Sector-app-'
 
-st.set_page_config(page_title='US Sector Equal-Weight Portfolio', layout='wide')
+# Colours (match the prospectus): navy for the strategy, gold for the benchmark
+NAVY, GOLD, GREY = '#1F3864', '#B08D3C', '#8C8C8C'
+SECTOR_COLOURS = ['#1F3864', '#3B5998', '#5B7DB1', '#8FA9D3', '#B08D3C', '#C9A961',
+                  '#DCC48E', '#6B8E5A', '#9BB88A', '#8C6D9E', '#B9A3C6']
+
+# Default settings = the prospectus
+DEFAULTS = {'freq': 'Quarterly', 'cost': 0.10, 'years': (1999, 2025), 'saving': 6_000,
+            'horizon': 40, 'glide': 5, 'final_eq': 50}
+
+st.set_page_config(page_title='US Sector Equal-Weight Portfolio', page_icon='📊', layout='wide')
+
+st.markdown("""
+<style>
+    .block-container {padding-top: 2rem; max-width: 1200px;}
+    .eyebrow {font-variant: small-caps; letter-spacing: 0.08em; color: #B08D3C; font-size: 1.05rem;
+              margin-bottom: -0.6rem;}
+    .subtitle {font-style: italic; color: #555; font-size: 1.1rem; border-bottom: 2px solid #B08D3C;
+               padding-bottom: 0.6rem; margin-bottom: 1rem;}
+    div[data-testid="stMetric"] {background: #F4F1EA; border-radius: 10px; padding: 0.8rem 1rem;
+                                 border-left: 4px solid #1F3864;}
+    .headline {font-size: 1.15rem; margin: 0.4rem 0 1rem 0;}
+</style>
+""", unsafe_allow_html=True)
 
 
 # ---------------------------------------------------------------------------
@@ -125,22 +148,50 @@ def simulate_wealth(returns, contribution):
     return wealth
 
 
+def style_fig(fig, height=420, yaxis_title=None):
+    fig.update_layout(height=height, margin=dict(l=10, r=10, t=40, b=10), hovermode='x unified',
+                      plot_bgcolor='white', legend=dict(orientation='h', y=1.08, x=0),
+                      font=dict(size=13), yaxis_title=yaxis_title)
+    fig.update_xaxes(showgrid=False)
+    fig.update_yaxes(gridcolor='#EEEEEE')
+    return fig
+
+
 # ---------------------------------------------------------------------------
 # Sidebar: the assumptions the user can change
 # ---------------------------------------------------------------------------
-st.sidebar.header('Backtest settings')
-freq_label = st.sidebar.radio('Rebalancing frequency', ['Monthly', 'Quarterly', 'Annual'], index=1)
+for k, v in DEFAULTS.items():
+    st.session_state.setdefault(k, v)
+
+
+def reset_defaults():
+    for k, v in DEFAULTS.items():
+        st.session_state[k] = v
+
+
+with st.sidebar:
+    st.header('Backtest settings')
+    freq_label = st.radio('Rebalancing frequency', ['Monthly', 'Quarterly', 'Annual'], key='freq',
+                          help='How often the portfolio is reset to equal weights. More frequent '
+                               'rebalancing means more trading and higher costs.')
+    cost_pct = st.slider('Transaction cost (% of traded value)', 0.0, 1.0, step=0.05, key='cost',
+                         help='Cost per unit of turnover: spread and commission. About 0.1% is typical '
+                              'for liquid ETFs; 0.5% is conservative.')
+    start_year, end_year = st.slider('Sample period', 1999, 2025, key='years',
+                                     help='Calendar years used in the backtest.')
+
+    st.header('Pension projection')
+    contribution = st.number_input('Yearly saving (USD)', 1_000, 50_000, step=500, key='saving')
+    horizon = st.slider('Years until retirement', 10, 50, key='horizon')
+    glide_years = st.slider('Glide path length (years)', 0, 15, key='glide',
+                            help='Number of years before retirement over which the portfolio moves '
+                                 'gradually from equities into bonds. 0 = no glide path.')
+    final_equity = st.slider('Equity share at retirement (%)', 0, 100, step=5, key='final_eq') / 100
+
+    st.button('Reset to prospectus settings', on_click=reset_defaults, width='stretch')
+    st.caption('The default settings reproduce the numbers in the prospectus.')
+
 freq = {'Monthly': 'M', 'Quarterly': 'Q', 'Annual': 'A'}[freq_label]
-cost_pct = st.sidebar.slider('Transaction cost (% of traded value)', 0.0, 1.0, 0.10, 0.05)
-start_year, end_year = st.sidebar.slider('Sample period (calendar years)', 1999, 2025, (1999, 2025))
-
-st.sidebar.header('Pension projection')
-contribution = st.sidebar.number_input('Yearly saving (USD)', 1_000, 50_000, 6_000, 500)
-horizon = st.sidebar.slider('Years until retirement', 10, 50, 40)
-glide_years = st.sidebar.slider('Glide path length (years before retirement)', 0, 15, 5)
-final_equity = st.sidebar.slider('Equity share at retirement (%)', 0, 100, 50, 5) / 100
-
-st.sidebar.caption('Default settings reproduce the numbers in the prospectus.')
 
 # ---------------------------------------------------------------------------
 # Data preparation (same steps as Section 2 of the notebook)
@@ -179,63 +230,115 @@ stats = pd.concat({'Strategy (net)': perf_stats(ptf_net, bench, rf),
                    'Strategy (gross)': perf_stats(ptf_gross, bench, rf),
                    'Benchmark': perf_stats(bench, bench, rf)}, axis=1)
 turnover = res['turnover'].iloc[1:].sum() / (len(res) / PERIODS)
-
-# ---------------------------------------------------------------------------
-# Page
-# ---------------------------------------------------------------------------
-st.title('US Sector Equal-Weight Portfolio')
-st.markdown(
-    'An equal-weight (1/n) portfolio of the 11 US Select Sector SPDR ETFs for a young pension saver, '
-    'compared with the S&P 500 Total Return index. All figures in USD, before taxes. '
-    '*Past performance is not a reliable indicator of future results.*')
-st.caption(f'Sample: {idx.min():%b %Y} – {idx.max():%b %Y} · rebalancing: {freq_label.lower()} · '
-           f'transaction cost: {cost_pct:.2f}% · average annual turnover: {turnover:.1%}')
-
 s, b = stats['Strategy (net)'], stats['Benchmark']
+
+# ---------------------------------------------------------------------------
+# Header
+# ---------------------------------------------------------------------------
+st.markdown('<div class="eyebrow">Investor prospectus · interactive version</div>', unsafe_allow_html=True)
+st.title('US Sector Equal-Weight Portfolio')
+st.markdown('<div class="subtitle">An equal-weight portfolio of US sector ETFs for long-term pension savers'
+            '</div>', unsafe_allow_html=True)
+
+with st.expander('How to use this app', expanded=True):
+    st.markdown(
+        '1. **Change the settings in the left sidebar**: how often the portfolio is rebalanced, the '
+        'trading cost, the period and the pension plan.\n'
+        '2. **See the effect immediately**: every number, table and chart updates and is compared with '
+        'the S&P 500 Total Return index.\n'
+        '3. **Use the tabs below** for performance, portfolio weights, the pension projection and a '
+        'plain-language guide to the measures.\n\n'
+        'The button *Reset to prospectus settings* restores the assumptions used in our prospectus. '
+        'All figures are in USD, before taxes. *Past performance is not a reliable indicator of future results.*')
+
+final_strategy = 10_000 * s['Growth of 1']
+final_bench = 10_000 * b['Growth of 1']
+st.markdown(
+    f'<div class="headline">USD 10,000 invested in <b>{idx.min():%B %Y}</b> grew to '
+    f'<b style="color:{NAVY}">USD {final_strategy:,.0f}</b> with the strategy by {idx.max():%B %Y}, '
+    f'compared with <b style="color:{GOLD}">USD {final_bench:,.0f}</b> in the S&amp;P 500.</div>',
+    unsafe_allow_html=True)
+
 c1, c2, c3, c4 = st.columns(4)
-c1.metric('CAGR (strategy, net)', f"{s['CAGR']:.2%}", f"{s['CAGR'] - b['CAGR']:+.2%} vs S&P 500")
+c1.metric('Annual growth (CAGR)', f"{s['CAGR']:.2%}", f"{s['CAGR'] - b['CAGR']:+.2%} vs S&P 500")
 c2.metric('Volatility', f"{s['Annualised volatility']:.2%}",
           f"{s['Annualised volatility'] - b['Annualised volatility']:+.2%} vs S&P 500", delta_color='inverse')
 c3.metric('Sharpe ratio', f"{s['Sharpe ratio']:.2f}", f"{s['Sharpe ratio'] - b['Sharpe ratio']:+.2f} vs S&P 500")
-c4.metric('Max drawdown', f"{s['Max drawdown']:.1%}", f"{s['Max drawdown'] - b['Max drawdown']:+.1%} vs S&P 500")
+c4.metric('Largest fall', f"{s['Max drawdown']:.1%}", f"{s['Max drawdown'] - b['Max drawdown']:+.1%} vs S&P 500")
+st.caption(f'{idx.min():%b %Y} – {idx.max():%b %Y} · rebalancing: {freq_label.lower()} · transaction cost: '
+           f'{cost_pct:.2f}% · average annual turnover: {turnover:.1%} · strategy net of costs')
 
-tab1, tab2, tab3 = st.tabs(['Performance', 'Portfolio weights', 'Pension projection'])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(['Performance', 'Portfolio', 'Pension projection',
+                                        'Guide to the measures', 'Method and data'])
 
+# ---------------------------------------------------------------------------
+# Tab 1: performance
+# ---------------------------------------------------------------------------
 with tab1:
     growth = np.exp(pd.concat([ptf_net, bench], axis=1).cumsum())
     start = pd.DataFrame(1.0, index=[growth.index[0] - pd.DateOffset(months=1)], columns=growth.columns)
     growth = pd.concat([start, growth])
     dd = growth / growth.cummax() - 1
 
-    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(11, 7), sharex=True, gridspec_kw={'height_ratios': [2, 1]})
-    ax1.plot(growth['Strategy (net)'], lw=2, label='Equal-weight sectors (net of costs)')
-    ax1.plot(growth['Benchmark'], lw=2, label='S&P 500 total return')
-    ax1.axhline(1, color='grey', lw=0.8); ax1.set_title('Growth of 1 invested'); ax1.legend()
-    ax2.plot(100 * dd['Strategy (net)'], label='Equal-weight sectors (net)')
-    ax2.plot(100 * dd['Benchmark'], label='S&P 500 total return')
-    ax2.set_title('Drawdown from previous peak (%)')
-    plt.tight_layout()
-    st.pyplot(fig)
+    log_scale = st.toggle('Logarithmic scale', value=False,
+                          help='On a log scale, equal percentage changes look equally large.')
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=growth.index, y=growth['Strategy (net)'], name='Equal-weight sectors (net)',
+                             line=dict(color=NAVY, width=2.5), hovertemplate='%{y:.2f}'))
+    fig.add_trace(go.Scatter(x=growth.index, y=growth['Benchmark'], name='S&P 500 total return',
+                             line=dict(color=GOLD, width=2.5), hovertemplate='%{y:.2f}'))
+    fig.update_layout(title='Growth of 1 invested')
+    if log_scale:
+        fig.update_yaxes(type='log')
+    st.plotly_chart(style_fig(fig, 430), width='stretch')
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(x=dd.index, y=100 * dd['Strategy (net)'], name='Equal-weight sectors (net)',
+                             fill='tozeroy', line=dict(color=NAVY, width=1.5), hovertemplate='%{y:.1f}%'))
+    fig.add_trace(go.Scatter(x=dd.index, y=100 * dd['Benchmark'], name='S&P 500 total return',
+                             line=dict(color=GOLD, width=1.5), hovertemplate='%{y:.1f}%'))
+    fig.update_layout(title='Fall from previous peak (drawdown, %)')
+    st.plotly_chart(style_fig(fig, 300, '%'), width='stretch')
+
+    yearly = np.exp(pd.concat([ptf_net, bench], axis=1).groupby(lambda d: d.year).sum()) - 1
+    fig = go.Figure()
+    fig.add_trace(go.Bar(x=yearly.index, y=100 * yearly['Strategy (net)'], name='Equal-weight sectors (net)',
+                         marker_color=NAVY, hovertemplate='%{y:.1f}%'))
+    fig.add_trace(go.Bar(x=yearly.index, y=100 * yearly['Benchmark'], name='S&P 500 total return',
+                         marker_color=GOLD, hovertemplate='%{y:.1f}%'))
+    fig.update_layout(title='Calendar-year returns (%)', barmode='group')
+    st.plotly_chart(style_fig(fig, 330, '%'), width='stretch')
+    beat = (yearly['Strategy (net)'] > yearly['Benchmark']).sum()
+    st.caption(f'The strategy beat the S&P 500 in {beat} of {len(yearly)} calendar years.')
 
     st.subheader('Performance measures')
     st.dataframe(format_stats(stats), width='stretch')
-    st.caption('Monthly log returns. Means × 12, volatilities × √12. Sharpe ratio and alpha use the 3-month '
-               'T-bill (^IRX). Alpha and beta from an OLS regression of excess returns on the benchmark\'s '
-               'excess returns; beta is not annualised. Information ratio = mean active return / tracking error.')
+    st.caption('See the tab *Guide to the measures* for what each number means.')
 
+# ---------------------------------------------------------------------------
+# Tab 2: portfolio weights
+# ---------------------------------------------------------------------------
 with tab2:
-    fig, ax = plt.subplots(figsize=(11, 4.5))
-    W.rename(columns=SECTOR_NAMES).plot.area(ax=ax, lw=0, alpha=0.9, colormap='tab20')
-    ax.set_ylim(0, 1); ax.set_title('Start-of-month portfolio weights'); ax.set_xlabel('')
-    ax.legend(loc='center left', bbox_to_anchor=(1, 0.5), fontsize=8)
-    plt.tight_layout()
-    st.pyplot(fig)
-    st.caption('Weights are reset to 1/n at each rebalancing date and drift in between. '
-               'XLRE and XLC enter at the first rebalancing after their first month-end price.')
+    fig = go.Figure()
+    for i, col in enumerate(W.columns):
+        fig.add_trace(go.Scatter(x=W.index, y=100 * W[col], name=SECTOR_NAMES[col], stackgroup='one',
+                                 line=dict(width=0), fillcolor=SECTOR_COLOURS[i % len(SECTOR_COLOURS)],
+                                 hovertemplate='%{y:.1f}%'))
+    fig.update_layout(title='Portfolio weights at the start of each month (%)', yaxis_range=[0, 100])
+    fig = style_fig(fig, 480, '%')
+    fig.update_layout(legend=dict(orientation='v', y=0.5, x=1.02))
+    st.plotly_chart(fig, width='stretch')
+    st.markdown(
+        f'Each sector gets **1/n of the portfolio** at every rebalancing date ({freq_label.lower()} in the '
+        'current settings) and the weights **drift** with prices in between. XLRE (real estate) and XLC '
+        '(communication services) join at the first rebalancing after they started trading, so the '
+        'number of holdings grows from 9 to 11. In the S&P 500, technology is a much larger share than '
+        'the roughly 9–11% it gets here, which is the main reason for the difference in returns.')
 
+# ---------------------------------------------------------------------------
+# Tab 3: pension projection with glide path (same method as the notebook)
+# ---------------------------------------------------------------------------
 with tab3:
-    # same method as the notebook's Monte Carlo and glide-path cells
-    yearly = np.exp(pd.concat([ptf_net, bench], axis=1).groupby(lambda d: d.year).sum()) - 1
     agg_log = np.log(agg).diff().dropna()
     agg_year = agg_log.groupby(agg_log.index.year).agg(['sum', 'count'])
     agg_year = np.exp(agg_year.loc[agg_year['count'] == 12, 'sum']) - 1
@@ -245,65 +348,142 @@ with tab3:
     if len(common) < 5:
         st.warning('The sample period needs at least five calendar years after 2004 (when bond data from AGG '
                    'starts) to estimate the bond assumptions.')
-        st.stop()
-    mu_eq, sd_eq = eq_year.mean(), eq_year.std()
-    mu_bd, sd_bd = agg_year.mean(), agg_year.std()
-    corr = np.corrcoef(eq_year.loc[common], agg_year.loc[common])[0, 1]
+    else:
+        mu_eq, sd_eq = eq_year.mean(), eq_year.std()
+        mu_bd, sd_bd = agg_year.mean(), agg_year.std()
+        corr = np.corrcoef(eq_year.loc[common], agg_year.loc[common])[0, 1]
 
-    T = horizon
-    w_eq = np.ones(T)
-    if glide_years > 0:
-        w_eq[-glide_years:] = np.linspace(1 - (1 - final_equity) / glide_years, final_equity, glide_years)
+        T = horizon
+        w_eq = np.ones(T)
+        if glide_years > 0:
+            w_eq[-glide_years:] = np.linspace(1 - (1 - final_equity) / glide_years, final_equity, glide_years)
 
-    np.random.seed(2270)
-    cov = [[sd_eq**2, corr * sd_eq * sd_bd], [corr * sd_eq * sd_bd, sd_bd**2]]
-    draws = np.random.multivariate_normal([mu_eq, mu_bd], cov, size=(N_SIM, T))
-    r_eq, r_bd = draws[:, :, 0], draws[:, :, 1]
-    r_glide = w_eq * r_eq + (1 - w_eq) * r_bd
-    paths_eq = simulate_wealth(r_eq, contribution)
-    paths_gp = simulate_wealth(r_glide, contribution)
+        np.random.seed(2270)
+        cov = [[sd_eq**2, corr * sd_eq * sd_bd], [corr * sd_eq * sd_bd, sd_bd**2]]
+        draws = np.random.multivariate_normal([mu_eq, mu_bd], cov, size=(N_SIM, T))
+        r_eq, r_bd = draws[:, :, 0], draws[:, :, 1]
+        r_glide = w_eq * r_eq + (1 - w_eq) * r_bd
+        paths_eq = simulate_wealth(r_eq, contribution)
+        paths_gp = simulate_wealth(r_glide, contribution)
+        window = max(glide_years, 1)
 
-    window = max(glide_years, 1)
+        def plan_stats(paths, r):
+            final = paths[:, -1]
+            big_fall = (r[:, -window:] < -0.20).any(axis=1)
+            return {'Median': np.median(final), 'Mean': final.mean(),
+                    '5th percentile': np.percentile(final, 5), '95th percentile': np.percentile(final, 95),
+                    f'P(a >20% fall in the last {window} years)': big_fall.mean()}
 
-    def plan_stats(paths, r):
-        final = paths[:, -1]
-        big_fall = (r[:, -window:] < -0.20).any(axis=1)
-        return {'Median': np.median(final), 'Mean': final.mean(),
-                '5th percentile': np.percentile(final, 5), '95th percentile': np.percentile(final, 95),
-                f'P(a >20% fall in the last {window} years)': big_fall.mean()}
+        gp_label = f'Glide path (to {final_equity:.0%} equity)'
+        gp_table = pd.DataFrame({'100% equity': plan_stats(paths_eq, r_eq),
+                                 gp_label: plan_stats(paths_gp, r_glide)})
+        gp_table['Difference'] = gp_table.iloc[:, 1] - gp_table.iloc[:, 0]
+        fall_key = f'P(a >20% fall in the last {window} years)'
 
-    gp_label = f'Glide path (to {final_equity:.0%} equity)'
-    gp_table = pd.DataFrame({'100% equity': plan_stats(paths_eq, r_eq), gp_label: plan_stats(paths_gp, r_glide)})
-    gp_table['Difference'] = gp_table.iloc[:, 1] - gp_table.iloc[:, 0]
+        k1, k2, k3 = st.columns(3)
+        k1.metric('Median wealth at retirement', f"USD {gp_table.loc['Median', gp_label]:,.0f}",
+                  f"{gp_table.loc['Median', 'Difference']:+,.0f} vs 100% equity")
+        k2.metric('Bad case (5th percentile)', f"USD {gp_table.loc['5th percentile', gp_label]:,.0f}",
+                  f"{gp_table.loc['5th percentile', 'Difference']:+,.0f} vs 100% equity")
+        k3.metric(f'Risk of a >20% fall in the last {window} years', f"{gp_table.loc[fall_key, gp_label]:.1%}",
+                  f"{gp_table.loc[fall_key, 'Difference']:+.1%} vs 100% equity", delta_color='inverse')
 
-    st.markdown(
-        f'Saving **USD {contribution:,} a year for {T} years** from 2026. Annual returns are drawn from a '
-        f'normal distribution ({N_SIM:,} paths): equity mean {mu_eq:.1%} and volatility {sd_eq:.1%} from the '
-        f'strategy\'s calendar-year returns in the chosen sample; bonds (AGG, {agg_year.index.min()}–'
-        f'{agg_year.index.max()}) mean {mu_bd:.1%} and volatility {sd_bd:.1%}; correlation {corr:.2f}.')
+        fig = go.Figure()
+        bins = dict(start=0, end=float(np.percentile(paths_eq[:, -1], 97)),
+                    size=float(np.percentile(paths_eq[:, -1], 97)) / 60)
+        fig.add_trace(go.Histogram(x=paths_eq[:, -1], name='100% equity', xbins=bins, marker_color=NAVY,
+                                   opacity=0.55))
+        fig.add_trace(go.Histogram(x=paths_gp[:, -1], name=gp_label, xbins=bins, marker_color=GOLD,
+                                   opacity=0.55))
+        for paths, c in [(paths_eq, NAVY), (paths_gp, GOLD)]:
+            fig.add_vline(x=float(np.median(paths[:, -1])), line_color=c, line_width=2)
+            fig.add_vline(x=float(np.percentile(paths[:, -1], 5)), line_color=c, line_dash='dash', line_width=1)
+        fig.update_layout(barmode='overlay', title=f'Wealth at retirement after {T} years '
+                                                   '(solid line: median, dashed: 5th percentile)')
+        fig = style_fig(fig, 420)
+        fig.update_layout(hovermode='closest')
+        fig.update_xaxes(title='USD', tickformat='$.2s')
+        fig.update_yaxes(title='Number of simulations')
 
-    fmt = gp_table.copy().astype(object)
-    for r in gp_table.index:
-        fmt.loc[r] = [f'{v:.1%}' if r.startswith('P(') else f'USD {v:,.0f}' for v in gp_table.loc[r]]
-    st.dataframe(fmt, width='stretch')
+        col_a, col_b = st.columns([2, 1])
+        col_a.plotly_chart(fig, width='stretch')
+        fig2 = go.Figure(go.Scatter(x=np.arange(2026, 2026 + T), y=100 * w_eq, line=dict(color=NAVY, width=3),
+                                    hovertemplate='%{x}: %{y:.0f}% equity'))
+        fig2.update_layout(title='Equity share over time (%)', yaxis_range=[0, 105])
+        col_b.plotly_chart(style_fig(fig2, 420), width='stretch')
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.5), gridspec_kw={'width_ratios': [2, 1]})
-    bins = np.linspace(0, np.percentile(paths_eq[:, -1], 97), 60)
-    ax1.hist(paths_eq[:, -1], bins=bins, alpha=0.5, label='100% equity')
-    ax1.hist(paths_gp[:, -1], bins=bins, alpha=0.5, label=gp_label)
-    for paths, c in [(paths_eq, 'C0'), (paths_gp, 'C1')]:
-        ax1.axvline(np.percentile(paths[:, -1], 5), color=c, ls='--', lw=1)
-        ax1.axvline(np.median(paths[:, -1]), color=c, lw=2)
-    ax1.set_title(f'Wealth at retirement after {T} years (solid: median, dashed: 5th percentile)')
-    ax1.xaxis.set_major_formatter(plt.FuncFormatter(lambda v, _: f'{v/1e6:.1f}M'))
-    ax1.set_xlabel('USD'); ax1.legend()
-    ax2.plot(np.arange(2026, 2026 + T), 100 * w_eq, lw=2)
-    ax2.set_ylim(0, 105); ax2.set_title('Equity share (%)'); ax2.set_xlabel('Year')
-    plt.tight_layout()
-    st.pyplot(fig)
-    st.caption('Illustrative, not a forecast: the normal distribution understates crash risk, and future '
-               'returns may differ from the sample.')
+        fmt = gp_table.copy().astype(object)
+        for r in gp_table.index:
+            fmt.loc[r] = [f'{v:.1%}' if r.startswith('P(') else f'USD {v:,.0f}' for v in gp_table.loc[r]]
+        st.dataframe(fmt, width='stretch')
+        st.markdown(
+            f'Saving **USD {contribution:,} a year for {T} years** from 2026, simulated {N_SIM:,} times. '
+            f'Equity returns: mean {mu_eq:.1%}, volatility {sd_eq:.1%} (the strategy\'s calendar-year returns '
+            f'in the chosen period). Bonds (AGG, {agg_year.index.min()}–{agg_year.index.max()}): mean '
+            f'{mu_bd:.1%}, volatility {sd_bd:.1%}. Correlation {corr:.2f}. Returns are drawn from a normal '
+            'distribution, which understates crash risk, so the results are illustrative, not a forecast.')
+
+# ---------------------------------------------------------------------------
+# Tab 4: guide to the measures (plain language, with the current numbers)
+# ---------------------------------------------------------------------------
+with tab4:
+    st.markdown('What each number means for you as a long-term saver, using the current settings.')
+    guide = [
+        ('Annual growth (CAGR)', f"{s['CAGR']:.2%} vs {b['CAGR']:.2%}",
+         'The average yearly growth rate of your money, with returns reinvested. Over decades, even small '
+         'differences compound into large amounts.'),
+        ('Volatility', f"{s['Annualised volatility']:.2%} vs {b['Annualised volatility']:.2%}",
+         'How much returns swing from year to year. In roughly two years out of three, the return lies within '
+         'the average plus or minus one volatility. Lower means a calmer ride.'),
+        ('Sharpe ratio', f"{s['Sharpe ratio']:.2f} vs {b['Sharpe ratio']:.2f}",
+         'Return above a risk-free T-bill per unit of volatility: how well you are paid for the risk you take. '
+         'Higher is better; broad stock markets typically score around 0.3–0.6.'),
+        ('Beta', f"{s['Beta']:.2f}",
+         f'How strongly the portfolio follows the S&P 500. A beta of {s["Beta"]:.2f} means that if the market '
+         f'moves 10%, the portfolio tends to move about {10 * s["Beta"]:.1f}%. Below 1 is more defensive than '
+         'the market, above 1 more aggressive.'),
+        ('Alpha', f"{s['Alpha (annualised)']:.2%} a year (t = {s['Alpha t-stat']:.2f})",
+         'Return beyond what the market exposure (beta) explains. A t-statistic below about 2 means the alpha '
+         'is not statistically significant: it could be luck, so we do not claim the strategy beats the market.'),
+        ('Tracking error', f"{s['Tracking error (annualised)']:.2%}",
+         'How much the portfolio\'s return differs from the S&P 500 from year to year. It measures how '
+         'different the strategy is from simply buying the index.'),
+        ('Information ratio', f"{s['Information ratio']:.2f}",
+         'Extra return over the S&P 500 per unit of tracking error. Around 0.5 is considered good; close to 0 '
+         'means the strategy performs about like the index.'),
+        ('Largest fall (max drawdown)', f"{s['Max drawdown']:.1%} vs {b['Max drawdown']:.1%}",
+         'The biggest loss from a peak to the following low. This is the loss you must be able to sit through '
+         'without selling: selling in a crash locks in the loss.'),
+    ]
+    for name, value, text in guide:
+        with st.container(border=True):
+            c_a, c_b = st.columns([1, 3])
+            c_a.markdown(f'**{name}**  \n<span style="color:{NAVY}; font-size:1.2rem">{value}</span>',
+                         unsafe_allow_html=True)
+            c_b.markdown(text)
+    st.caption('Values: strategy (net of costs) vs S&P 500 where both are shown.')
+
+# ---------------------------------------------------------------------------
+# Tab 5: method and data
+# ---------------------------------------------------------------------------
+with tab5:
+    st.markdown(f"""
+| | |
+|---|---|
+| **Universe** | The 11 Select Sector SPDR ETFs; XLRE and XLC join at the first rebalancing after they start trading |
+| **Rule** | Equal weight (1/n) across available sectors; weights drift between rebalancing dates |
+| **Timing** | Weights use only information available at the end of the previous month (no look-ahead) |
+| **Transaction costs** | Cost × turnover, where turnover = sum of absolute weight changes, including the initial purchase |
+| **Benchmark** | S&P 500 Total Return (`^SP500TR`) |
+| **Risk-free rate** | 3-month US T-bill (`^IRX`) |
+| **Data** | Monthly adjusted prices from Yahoo Finance via `yfinance`, 1999–2025, in USD |
+| **Returns** | Monthly log returns; means × 12, volatilities × √12; beta not annualised |
+| **Alpha and beta** | OLS regression of excess returns on the benchmark's excess returns |
+| **Pension projection** | Monte Carlo, 10,000 paths, normal distribution, correlated equity and bond returns (AGG) |
+
+The calculations are identical to our Colab notebook, so the default settings reproduce the numbers in the
+prospectus. Source code: [{GITHUB_URL}]({GITHUB_URL})
+""")
 
 st.divider()
-st.caption('2270 Financial Modeling, Nova SBE · Group AY · Data: Yahoo Finance via yfinance. '
-           'Calculations are identical to the group\'s Colab notebook.')
+st.caption(f'2270 Financial Modeling, Nova SBE · Group AY · Data: Yahoo Finance · [Source code on GitHub]({GITHUB_URL})')
