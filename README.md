@@ -1,6 +1,7 @@
 # US Sector Equal-Weight Portfolio – Streamlit app
 
-2270 Financial Modeling, Nova SBE – Group AY
+2270 Financial Modeling, Nova SBE 
+**Group AY:** Eline Høgh, Jakob Kalvatn, Mathias Riborg Lona, Siri Louise Lien, Andreas Møbius, Peter Rundtom Brudeli
 
 An interactive version of our group assignment: an equal-weight (1/n) portfolio of the 11 US Select Sector SPDR ETFs for a young pension saver, compared with the S&P 500 Total Return index.
 
